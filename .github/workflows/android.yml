@@ -41,6 +41,11 @@ jobs:
           echo "NDK dirs:"; ls "$SDK/ndk" 2>/dev/null || echo "(none)"
           exit 0
 
+      - name: Set up Node 22 (Vite 8 requires >= 22.12)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -91,7 +96,7 @@ jobs:
           ./build_scryer_android.sh > /tmp/native.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            tail -12 /tmp/native.log | while IFS= read -r line; do
+            grep -nE "^(Error|error)|requires Node|Could not resolve|Cannot find module|ERR_|failed" /tmp/native.log | head -8 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
