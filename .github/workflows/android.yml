@@ -12,12 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The runner's default JAVA_HOME is JDK 25 (class file major version 69),
+      # which Gradle/AGP cannot load. Pin JDK 17.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       # GitHub-hosted ubuntu runners ship JDK 17, the Android SDK and several
       # NDKs. Rely on them instead of third-party setup actions, which are the
       # usual cause of instant failures.
       - name: Show toolchain
         run: |
-          java -version || true
+          java -version 2>&1 | head -2
           echo "JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/ndk" || true
           ls "$ANDROID_HOME/platforms" || true
