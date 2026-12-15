@@ -115,16 +115,55 @@ if [ "${KEEP_JEMALLOC:-0}" != "1" ]; then
 fi
 
 # (b) rustls-platform-verifier: its Android backend (src/verification/
-#     android.rs) is compiled for target_os="android" and uses the `jni`
-#     crate, but scryer declares the dependency with default-features = false,
-#     leaving the `jni` feature off. That produces:
-#       error[E0599]: no associated function `new` found for `Verifier`
-OUTBOUND_MANIFEST="${SRC_DIR}/crates/scryer-outbound-http/Cargo.toml"
-if [ -f "${OUTBOUND_MANIFEST}" ]; then
-  sed -i 's|rustls-platform-verifier = { version = "0.7", default-features = false }|rustls-platform-verifier = { version = "0.7", default-features = false, features = ["jni"] }|' \
-    "${OUTBOUND_MANIFEST}"
-  grep -q 'rustls-platform-verifier.*features = \["jni"\]' "${OUTBOUND_MANIFEST}" \
-    || die "failed to enable rustls-platform-verifier/jni"
+#     android.rs) implements only `Verifier::new`; the cross-platform
+#     constructor `new_with_extra_roots` that callers use does not exist on
+#     Android, so the target fails with:
+#       error[E0599]: no associated function `new_with_extra_roots` found
+#     Vendor the crate and add the missing constructor (Android validates
+#     against the OS trust store, so extra roots are accepted and ignored).
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+cargo fetch --target "${TARGET}" >/dev/null 2>&1 || true
+RPV_SRC="$(find "${CARGO_HOME_DIR}/registry/src" -maxdepth 2 -type d \
+  -name 'rustls-platform-verifier-0.7.*' 2>/dev/null | head -1)"
+if [ -n "${RPV_SRC}" ]; then
+  VENDOR_DIR="${SRC_DIR}/vendor/rustls-platform-verifier"
+  rm -rf "${VENDOR_DIR}"
+  mkdir -p "$(dirname "${VENDOR_DIR}")"
+  cp -r "${RPV_SRC}" "${VENDOR_DIR}"
+  chmod -R u+w "${VENDOR_DIR}"
+  python3 - "${VENDOR_DIR}/src/verification/android.rs" <<'PYEOF'
+import sys
+
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+anchor = "impl Verifier {"
+shim = """impl Verifier {
+    /// Android shim: upstream's Android backend exposes only `new`, while
+    /// callers use the cross-platform `new_with_extra_roots` constructor.
+    /// Android verifies against the OS trust store, so extra roots are
+    /// accepted for API compatibility and ignored.
+    pub fn new_with_extra_roots(
+        extra_roots: impl IntoIterator<Item = rustls::pki_types::CertificateDer<'static>>,
+        crypto_provider: Arc<CryptoProvider>,
+    ) -> Result<Self, TlsError> {
+        let _ = extra_roots;
+        Self::new(crypto_provider)
+    }
+"""
+assert anchor in src, "android.rs: impl Verifier not found"
+src = src.replace(anchor, shim, 1)
+open(path, "w", encoding="utf-8").write(src)
+print("patched android verifier")
+PYEOF
+  grep -q "new_with_extra_roots" "${VENDOR_DIR}/src/verification/android.rs" \
+    || die "failed to patch rustls-platform-verifier android backend"
+  if ! grep -q "patch.crates-io" "${SRC_DIR}/Cargo.toml"; then
+    cat >> "${SRC_DIR}/Cargo.toml" <<'EOF'
+
+[patch.crates-io]
+rustls-platform-verifier = { path = "vendor/rustls-platform-verifier" }
+EOF
+  fi
 fi
 
 # (c) TLS: no OpenSSL in the tree. Scryer uses rustls with the aws-lc-rs
