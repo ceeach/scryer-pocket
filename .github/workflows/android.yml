@@ -55,6 +55,7 @@ jobs:
       # annotations so the error is readable without signing in.
       - name: Validate Android sources
         run: |
+          export CARGO_TERM_COLOR=never
           set +e
           gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           rc=$?
@@ -100,7 +101,7 @@ jobs:
           echo "rustc: $(rustc -vV 2>&1 | head -1)"
           echo "cargo-ndk: $(cargo ndk --version 2>&1 | head -1)"
           if [ $rc -ne 0 ]; then
-            grep -n -B6 -A3 "can't find crate" /tmp/native.log | cut -c1-300 | head -9 | while IFS= read -r line; do
+            grep -n -B4 -A2 "can't find crate\|^error\|error\[E" /tmp/native.log | cut -c1-300 | head -9 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
