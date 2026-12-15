@@ -1,6 +1,11 @@
 <resources>
+    <!-- Material 3 dynamic-ish palette. colorPrimary must be a literal color:
+         framework colors such as @android:color/teal_200 do not exist. -->
+    <color name="scryer_primary">#00696D</color>
+    <color name="scryer_on_primary">#FFFFFF</color>
+
     <style name="Theme.ScryerPocket" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@android:color/teal_200</item>
+        <item name="colorPrimary">@color/scryer_primary</item>
+        <item name="colorOnPrimary">@color/scryer_on_primary</item>
     </style>
 </resources>
-

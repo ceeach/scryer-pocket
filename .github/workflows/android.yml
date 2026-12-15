@@ -17,16 +17,10 @@ jobs:
       # usual cause of instant failures.
       - name: Show toolchain
         run: |
-          set -x
           java -version || true
-          echo "JAVA_HOME=$JAVA_HOME"
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls "$ANDROID_HOME" || true
+          echo "JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/ndk" || true
           ls "$ANDROID_HOME/platforms" || true
-          gradle --version | head -8 || true
-          node --version; npm --version
 
       - name: Install NDK if the image lacks it
         run: |
@@ -35,15 +29,28 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "platforms;android-34" "build-tools;34.0.0"
           fi
-          echo "NDK ready: $(ls -d "$ANDROID_HOME"/ndk/* | head -1)"
+          ls -d "$ANDROID_HOME"/ndk/* | head -1
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
+      # Fast feedback before the hour-long Rust build. On failure the compiler
+      # output is echoed as workflow annotations, which are visible publicly.
       - name: Validate Android sources (fast fail before the Rust build)
-        run: gradle :app:compileDebugKotlin --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            echo "::error::Gradle failed with exit code $rc"
+            grep -nE "e: |FAILURE:|What went wrong|error:|Caused by|> " /tmp/gradle.log | head -40 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
+            done
+            tail -c 2000 /tmp/gradle.log
+            exit $rc
+          fi
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
