@@ -50,9 +50,13 @@ if [ ! -d "${SRC_DIR}/.git" ] && [ ! -f "${SRC_DIR}/Cargo.toml" ]; then
 fi
 cd "${SRC_DIR}"
 
-# The repo pins its toolchain (rust-toolchain.toml); make sure the Android
-# target component is installed for it.
-rustup target add "${TARGET}"
+# The repo pins its toolchain in rust-toolchain.toml, so the Android target
+# must be added to *that* toolchain, not just to the default one.
+ACTIVE_TOOLCHAIN="$(rustup show active-toolchain | awk '{print $1}')"
+echo "Active Rust toolchain: ${ACTIVE_TOOLCHAIN}"
+rustup target add --toolchain "${ACTIVE_TOOLCHAIN}" "${TARGET}" \
+  || rustup target add "${TARGET}"
+rustup target list --toolchain "${ACTIVE_TOOLCHAIN}" --installed
 
 # -----------------------------------------------------------------------------
 # 2. Build the web UI (apps/scryer-web, Vite + pnpm) and embed it.

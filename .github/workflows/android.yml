@@ -96,7 +96,7 @@ jobs:
           ./build_scryer_android.sh > /tmp/native.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            grep -nE "^(Error|error)|requires Node|Could not resolve|Cannot find module|ERR_|failed" /tmp/native.log | head -8 | while IFS= read -r line; do
+            grep -nE "^(Error|error|warning: unused)|error\[|can't find crate|failed to run custom build|missing target|No such file" /tmp/native.log | head -8 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
