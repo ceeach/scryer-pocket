@@ -24,7 +24,7 @@ SRC_DIR="${PROJECT_ROOT}/scryer-src"
 OUT_DIR="${PROJECT_ROOT}/app/src/main/jniLibs/arm64-v8a"
 API_LEVEL=30
 TARGET=aarch64-linux-android
-SCRYER_REF="${SCRYER_REF:-master}"
+SCRYER_REF="${SCRYER_REF:-default}"
 
 log() { printf '\033[1;32m[scryer-android]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[scryer-android] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -37,9 +37,16 @@ command -v cargo-ndk >/dev/null || die "cargo-ndk not found; run: cargo install 
 # 1. Fetch Scryer sources
 # -----------------------------------------------------------------------------
 if [ ! -d "${SRC_DIR}/.git" ] && [ ! -f "${SRC_DIR}/Cargo.toml" ]; then
-  log "Cloning scryer-media/scryer (${SCRYER_REF}) ..."
-  git clone --depth 1 --branch "${SCRYER_REF}" \
-    https://github.com/scryer-media/scryer "${SRC_DIR}"
+  log "Cloning scryer-media/scryer ..."
+  # Clone the default branch first, then optionally pin a ref. This avoids
+  # "remote branch not found" (git exit 128) when the default branch is renamed.
+  git clone --depth 1 https://github.com/scryer-media/scryer "${SRC_DIR}"
+  if [ -n "${SCRYER_REF}" ] && [ "${SCRYER_REF}" != "default" ]; then
+    ( cd "${SRC_DIR}" \
+      && git fetch --depth 1 origin "${SCRYER_REF}" \
+      && git checkout -q FETCH_HEAD ) \
+      || die "cannot check out ref '${SCRYER_REF}'"
+  fi
 fi
 cd "${SRC_DIR}"
 

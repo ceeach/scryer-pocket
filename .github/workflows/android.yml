@@ -87,7 +87,15 @@ jobs:
           echo "Using NDK: $ANDROID_NDK_HOME"
           test -d "$ANDROID_NDK_HOME" || { echo "No NDK available"; exit 1; }
           chmod +x build_scryer_android.sh
-          ./build_scryer_android.sh
+          set +e
+          ./build_scryer_android.sh > /tmp/native.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -12 /tmp/native.log | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
+            done
+            exit $rc
+          fi
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
