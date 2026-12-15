@@ -22,6 +22,7 @@ import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -209,21 +210,17 @@ class ScryerService : Service() {
                 process = p
                 _status.value = Status(running = true, port = port, restartCount = restartCount)
                 backoffMs = 1_000L
-                Log.i(TAG, "scryer started (pid ${p.pid()}, port $port)")
+                Log.i(TAG, "scryer started (port $port)")
 
                 // Pump child output into the rolling log until it exits.
+                // readLine() is used instead of char-by-char reading: Android's
+                // Process has no pid(), and a blocking reader is simpler here.
                 BufferedReader(InputStreamReader(p.inputStream)).use { reader ->
-                    val line = StringBuilder()
-                    while (shouldRun.get()) {
-                        val c = reader.read()
-                        if (c == -1) break
-                        if (c == '\n') {
-                            appendLog(logFile, line.toString())
-                            line.setLength(0)
-                        } else line.append(c.toChar())
-                        if (line.length > 8192) { // runaway line guard
-                            appendLog(logFile, line.toString()); line.setLength(0)
-                        }
+                    var line: String? = reader.readLine()
+                    while (line != null) {
+                        appendLog(logFile, line)
+                        if (!shouldRun.get()) break
+                        line = reader.readLine()
                     }
                 }
                 p.waitFor()
@@ -264,14 +261,16 @@ class ScryerService : Service() {
         }
     }
 
+    /**
+     * Graceful shutdown: destroy() delivers SIGTERM to the child; if it has not
+     * exited within 3 s it is killed. `Process.pid()` does not exist on Android,
+     * so no signal is sent directly.
+     */
     private fun killChild() {
-        process?.let { p ->
-            runCatching {
-                // SIGTERM for a graceful shutdown; escalate if needed.
-                ProcessBuilder("sh", "-c", "kill -TERM ${p.pid()} 2>/dev/null; sleep 3; kill -KILL ${p.pid()} 2>/dev/null")
-                    .start().waitFor()
-                p.destroyForcibly()
-            }
+        val p = process ?: return
+        runCatching {
+            p.destroy()
+            if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
         }
         process = null
     }
