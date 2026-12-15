@@ -50,7 +50,7 @@ jobs:
           gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            tail -30 /tmp/gradle.log | while IFS= read -r line; do
+            grep -vE '^[[:space:]]+at ' /tmp/gradle.log | tail -40 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
