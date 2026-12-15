@@ -64,11 +64,13 @@ rustup target add "${TARGET}"
 # -----------------------------------------------------------------------------
 WEB_DIR="${SRC_DIR}/apps/scryer-web"
 if [ ! -f "${WEB_DIR}/dist/index.html" ]; then
-  log "Building web UI (pnpm install && pnpm build) ..."
+  log "Building web UI (npm install --legacy-peer-deps && npm run build) ..."
+  # apps/scryer-web/.npmrc sets legacy-peer-deps=true, which only npm honours;
+  # pnpm leaves the graphiql peer tree unhoisted and Vite then cannot resolve
+  # "@graphiql/react". npm installs a flat, hoisted tree like upstream does.
   ( cd "${WEB_DIR}" \
-    && (command -v pnpm >/dev/null || npm install -g pnpm) \
-    && pnpm install --no-frozen-lockfile --shamefully-hoist \
-    && pnpm build )
+    && npm install --legacy-peer-deps --no-audit --no-fund \
+    && npm run build )
 fi
 [ -f "${WEB_DIR}/dist/index.html" ] || die "web UI build did not produce dist/index.html"
 
