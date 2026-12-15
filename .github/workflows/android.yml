@@ -12,11 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      # Gradle 8.9 supports JDK 21; the app still compiles to Java 17 bytecode.
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -33,7 +34,9 @@ jobs:
 
       # Fast feedback: compile Kotlin + resources before the hour-long Rust build.
       - name: Validate Android sources
-        run: gradle :app:compileDebugKotlin --no-daemon --stacktrace
+        run: |
+          java -version 2>&1 | head -2
+          gradle :app:compileDebugKotlin --no-daemon --stacktrace
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
