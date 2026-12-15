@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -18,13 +18,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK (platform 34, build-tools, NDK)
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install SDK packages and NDK
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools" "ndk;27.0.12077973" >/dev/null
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # Fast feedback: compile Kotlin + resources before the hour-long Rust build.
+      - name: Validate Android sources
+        run: gradle :app:compileDebugKotlin --no-daemon --stacktrace
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -35,7 +44,7 @@ jobs:
           rustup target add aarch64-linux-android
           npm install -g pnpm brotli
 
-      - name: Cache cargo registry
+      - name: Cache cargo registry and target dir
         uses: actions/cache@v4
         with:
           path: |
@@ -53,7 +62,7 @@ jobs:
           ./build_scryer_android.sh
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -61,4 +70,3 @@ jobs:
           name: scryer-pocket-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           compression-level: 0
-
