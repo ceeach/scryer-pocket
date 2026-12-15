@@ -95,8 +95,12 @@ jobs:
           set +e
           ./build_scryer_android.sh > /tmp/native.log 2>&1
           rc=$?
+          echo "toolchain: $(rustup show active-toolchain 2>&1 | head -1)"
+          echo "targets: $(rustup target list --installed 2>&1 | tr '\n' ' ')"
+          echo "rustc: $(rustc -vV 2>&1 | head -1)"
+          echo "cargo-ndk: $(cargo ndk --version 2>&1 | head -1)"
           if [ $rc -ne 0 ]; then
-            { grep -nE "error(\[E[0-9]+\])?:" /tmp/native.log | tail -5; echo "----- log tail -----"; tail -4 /tmp/native.log; } | cut -c1-280 | head -10 | while IFS= read -r line; do
+            grep -n -B6 -A3 "can't find crate" /tmp/native.log | cut -c1-300 | head -9 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
