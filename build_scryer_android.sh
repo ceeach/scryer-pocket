@@ -67,7 +67,7 @@ if [ ! -f "${WEB_DIR}/dist/index.html" ]; then
   log "Building web UI (pnpm install && pnpm build) ..."
   ( cd "${WEB_DIR}" \
     && (command -v pnpm >/dev/null || npm install -g pnpm) \
-    && pnpm install --frozen-lockfile \
+    && pnpm install --no-frozen-lockfile \
     && pnpm build )
 fi
 [ -f "${WEB_DIR}/dist/index.html" ] || die "web UI build did not produce dist/index.html"
