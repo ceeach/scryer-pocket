@@ -31,7 +31,10 @@ die() { printf '\033[1;31m[scryer-android] ERROR:\033[0m %s\n' "$*" >&2; exit 1;
 
 command -v cargo >/dev/null || die "cargo not found; install Rust via rustup"
 command -v cargo-ndk >/dev/null || die "cargo-ndk not found; run: cargo install cargo-ndk"
+: "${ANDROID_NDK_HOME:=${ANDROID_NDK_ROOT:-}}"
 : "${ANDROID_NDK_HOME:?ANDROID_NDK_HOME or ANDROID_NDK_ROOT must point at an NDK}"
+# cargo-ndk warns (and may pick another NDK) when the two differ.
+export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
 
 # -----------------------------------------------------------------------------
 # 1. Fetch Scryer sources
@@ -148,7 +151,7 @@ log "Building scryer for ${TARGET} (API ${API_LEVEL}) ..."
 cargo ndk \
   --target arm64-v8a \
   --platform "${API_LEVEL}" \
-  --output "${OUT_DIR}" \
+  --output-dir "${OUT_DIR}" \
   build --release -p scryer --bin scryer
 
 # cargo-ndk names the artifact libscryer.so automatically (bin name + .so).
