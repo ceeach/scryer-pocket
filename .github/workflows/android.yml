@@ -96,7 +96,7 @@ jobs:
           ./build_scryer_android.sh > /tmp/native.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            grep -nE "^error|error\[E[0-9]+\]|undefined reference|cannot find|failed to run custom build" /tmp/native.log | cut -c1-350 | head -7 | while IFS= read -r line; do
+            { grep -nE "error(\[E[0-9]+\])?:" /tmp/native.log | tail -5; echo "----- log tail -----"; tail -4 /tmp/native.log; } | cut -c1-280 | head -10 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
             done
             exit $rc
