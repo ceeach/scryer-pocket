@@ -119,7 +119,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          { echo '```'; tail -120 /tmp/native.log 2>/dev/null || echo 'no native log'; echo '```'; } > /tmp/body.md
+          {
+            echo '### rustc errors'
+            echo '```'
+            grep -n -B2 -A12 -E "^error(\[E[0-9]+\])?:" /tmp/native.log 2>/dev/null | head -120 || echo 'no error blocks'
+            echo '```'
+            echo '### failed crate notes'
+            grep -n -B3 -A3 "could not compile\|failed to run custom build\|panicked at" /tmp/native.log 2>/dev/null | head -40 || true
+            echo '### last 15 lines'
+            echo '```'
+            tail -15 /tmp/native.log 2>/dev/null || echo 'no native log'
+            echo '```'
+          } > /tmp/body.md
           gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "CI failure log $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --body-file /tmp/body.md || echo "issue creation failed"
