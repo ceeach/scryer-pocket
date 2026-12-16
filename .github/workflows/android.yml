@@ -19,8 +19,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # The ubuntu runner image ships the Android SDK and NDKs; setup-android
-      # is what made every earlier run die in ~18 seconds.
       - name: Show toolchain
         run: |
           java -version 2>&1 | head -2
@@ -51,7 +49,7 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      # Fast feedback. On failure, the last 30 log lines are emitted as
+      # Fast feedback. On failure, the Kotlin errors are emitted as
       # annotations so the error is readable without signing in.
       - name: Validate Android sources
         run: |
@@ -60,8 +58,11 @@ jobs:
           gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            grep -E '^e: ' /tmp/gradle.log | head -8 | while IFS= read -r line; do
-              echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
+            grep -E '^e: |error:' /tmp/gradle.log | head -10 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+            done
+            tail -25 /tmp/gradle.log | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
             done
             exit $rc
           fi
@@ -73,7 +74,7 @@ jobs:
         run: |
           cargo install cargo-ndk --locked
           rustup target add aarch64-linux-android
-          npm install -g pnpm brotli
+          npm install -g brotli
 
       - name: Cache cargo registry and target dir
         uses: actions/cache@v4
@@ -85,27 +86,42 @@ jobs:
           key: cargo-android-${{ hashFiles('build_scryer_android.sh') }}
           restore-keys: cargo-android-
 
+      # The native build is the long pole. On failure every rustc `error` block
+      # plus the log tail is emitted as annotations, and the full log is
+      # uploaded as an artifact.
       - name: Build native scryer binary (arm64-v8a)
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           NDK="$(ls -d "$SDK"/ndk/* 2>/dev/null | head -1)"
           export ANDROID_NDK_HOME="${NDK:-$SDK/ndk/27.0.12077973}"
+          export CARGO_TERM_COLOR=never
           echo "Using NDK: $ANDROID_NDK_HOME"
           test -d "$ANDROID_NDK_HOME" || { echo "No NDK available"; exit 1; }
           chmod +x build_scryer_android.sh
           set +e
           ./build_scryer_android.sh > /tmp/native.log 2>&1
           rc=$?
-          echo "toolchain: $(rustup show active-toolchain 2>&1 | head -1)"
-          echo "targets: $(rustup target list --installed 2>&1 | tr '\n' ' ')"
-          echo "rustc: $(rustc -vV 2>&1 | head -1)"
-          echo "cargo-ndk: $(cargo ndk --version 2>&1 | head -1)"
+          echo "exit code: $rc"
           if [ $rc -ne 0 ]; then
-            grep -n -B4 -A2 "can't find crate\|^error\|error\[E" /tmp/native.log | cut -c1-300 | head -9 | while IFS= read -r line; do
-              echo "::error::$(printf '%s' "$line" | tr '\n\r%' '   ')"
+            echo "::error::native build failed with exit code $rc"
+            grep -n -A6 -- "error\[E" /tmp/native.log | head -30 | cut -c1-320 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
             done
+            echo "--- tail ---"
+            tail -40 /tmp/native.log | cut -c1-320 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+            done
+            cp /tmp/native.log "$RUNNER_TEMP/native.log" 2>/dev/null || true
             exit $rc
           fi
+
+      - name: Upload native build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-log
+          path: /tmp/native.log
+          if-no-files-found: ignore
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
