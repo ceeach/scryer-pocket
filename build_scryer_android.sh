@@ -114,6 +114,46 @@ if [ "${KEEP_JEMALLOC:-0}" != "1" ]; then
     "${SRC_DIR}/crates/scryer/Cargo.toml"
 fi
 
+# (a2) init.rs: `detect_init_mode` returns InitMode only from per-OS cfg
+#      blocks (macos/windows/linux). Android matches none of them, so the
+#      function body falls through as `()` and rustc rejects it:
+#        error[E0317]: `if` may be missing an `else` clause
+#          --> crates/scryer/src/init.rs:99:5
+#      Android has no `init` flow (the wrapper never runs `scryer init`), so
+#      reuse the Docker variant to keep the function total on this target.
+INIT_RS="${SRC_DIR}/crates/scryer/src/init.rs"
+if ! grep -q 'target_os = "android"' "${INIT_RS}"; then
+  python3 - "${INIT_RS}" <<'PYEOF'
+import sys
+
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+anchor = '''    #[cfg(target_os = "linux")]
+    {
+        InitMode::Linux
+    }
+}'''
+shim = '''    #[cfg(target_os = "linux")]
+    {
+        InitMode::Linux
+    }
+    // Android: no init flow, see build_scryer_android.sh (a2).
+    #[cfg(target_os = "android")]
+    {
+        InitMode::Docker
+    }
+}'''
+if anchor not in src:
+    sys.exit("init.rs: detect_init_mode tail anchor not found")
+if 'target_os = "android"' in src:
+    sys.exit(0)
+open(path, "w", encoding="utf-8").write(src.replace(anchor, shim, 1))
+print("patched init.rs for android")
+PYEOF
+fi
+grep -q 'target_os = "android"' "${INIT_RS}" \
+  || die "failed to patch crates/scryer/src/init.rs for android"
+
 # (b) rustls-platform-verifier: its Android backend (src/verification/
 #     android.rs) implements only `Verifier::new`; the cross-platform
 #     constructor `new_with_extra_roots` that callers use does not exist on
