@@ -297,7 +297,23 @@ cargo ndk \
   build --release -p scryer --bin scryer
 
 BUILT="${OUT_DIR}/libscryer.so"
-[ -f "${BUILT}" ] || die "expected artifact not found: ${BUILT}"
+
+# cargo-ndk renames *shared libraries* to lib<name>.so in some versions; the
+# `scryer` artifact is a plain executable, so it may land unrenamed or not at
+# all. Copy it explicitly in every case.
+if [ ! -f "${BUILT}" ]; then
+  if [ -f "${OUT_DIR}/scryer" ]; then
+    mv -f "${OUT_DIR}/scryer" "${BUILT}"
+  else
+    PROFILE_DIR="${SRC_DIR}/target/${TARGET}/release"
+    SRC_BIN="$(find "${PROFILE_DIR}" -maxdepth 1 -type f -name 'scryer' 2>/dev/null | head -1)"
+    [ -n "${SRC_BIN}" ] || die "scryer executable not found under ${PROFILE_DIR}"
+    cp -f "${SRC_BIN}" "${BUILT}"
+  fi
+fi
+chmod 0755 "${BUILT}"
+[ -x "${BUILT}" ] || die "artifact is not executable: ${BUILT}"
+file "${BUILT}" || true
 
 log "Wrote ${BUILT} ($(du -h "${BUILT}" | cut -f1))"
 log "Done. Now build the APK with: (cd ${PROJECT_ROOT} && gradle assembleDebug)"
