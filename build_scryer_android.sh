@@ -177,6 +177,42 @@ fi
 # (e) wasmtime, mediaprobe, crc-turbo: pure Rust on this target.
 
 # -----------------------------------------------------------------------------
+# 3b. Materialize the gitignored build inputs under crates/scryer-plugins/builtins
+#
+# Upstream never commits these: the built-in Newznab/Torznab WASM plugins and
+# the Sigstore trusted root are downloaded and cosign-verified by
+# scripts/materialize-builtins.py (see .github/workflows/scryer.yml). Without
+# them scryer-application fails to compile:
+#   error: couldn't read .../builtins/sigstore-trusted-root.json
+# -----------------------------------------------------------------------------
+BUILTINS_DIR="${SRC_DIR}/crates/scryer-plugins/builtins"
+mkdir -p "${BUILTINS_DIR}"
+
+if [ ! -f "${BUILTINS_DIR}/newznab_indexer.wasm.zst" ] && [ -f "${SRC_DIR}/scripts/materialize-builtins.py" ]; then
+  log "Materializing verified built-in plugins (upstream script) ..."
+  ( cd "${SRC_DIR}" && python3 scripts/materialize-builtins.py --repo-root "${SRC_DIR}" ) \
+    || log "WARNING: materialize-builtins.py failed; continuing with fallbacks"
+fi
+
+if [ ! -f "${BUILTINS_DIR}/sigstore-trusted-root.json" ]; then
+  log "Fetching the Sigstore trusted root + writing its provenance receipt ..."
+  TRUST_URL="https://tuf-repo-cdn.sigstore.dev/trusted_root.json"
+  curl -fsSL "${TRUST_URL}" -o "${BUILTINS_DIR}/sigstore-trusted-root.json" \
+    || die "cannot download the Sigstore trusted root"
+  TRUST_SHA="$(sha256sum "${BUILTINS_DIR}/sigstore-trusted-root.json" | cut -d' ' -f1)"
+  printf '{"schemaVersion":1,"sha256":"%s","source":"%s","target":"trusted_root.json"}\n' \
+    "${TRUST_SHA}" "${TRUST_URL}" > "${BUILTINS_DIR}/sigstore-trusted-root.provenance.json"
+fi
+
+# Last-resort stubs so the crate graph compiles even offline. Built-in
+# Newznab/Torznab will not work in such a build; catalog plugins still can.
+for pair in newznab_indexer torznab_indexer; do
+  [ -f "${BUILTINS_DIR}/${pair}.wasm.zst" ] || : > "${BUILTINS_DIR}/${pair}.wasm.zst"
+  [ -f "${BUILTINS_DIR}/${pair}.descriptor.json" ] || echo '{}' > "${BUILTINS_DIR}/${pair}.descriptor.json"
+  [ -f "${BUILTINS_DIR}/${pair}.description.txt" ] || echo 'built-in plugin asset not materialized' > "${BUILTINS_DIR}/${pair}.description.txt"
+done
+
+# -----------------------------------------------------------------------------
 # 4. Cross-compile with cargo-ndk
 # -----------------------------------------------------------------------------
 mkdir -p "${OUT_DIR}"
