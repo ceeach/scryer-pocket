@@ -11,7 +11,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 
@@ -22,12 +22,21 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # The Scryer workspace is huge; the runner's ~14 GB free disk is not
+      # enough for cargo's target dir plus a fat-LTO link. Reclaim ~25 GB.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/emulator \
+            /usr/local/lib/android/sdk/system-images /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
       - name: Show toolchain
         run: |
           java -version 2>&1 | head -2
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/ndk" || true
-          ls "$ANDROID_HOME/platforms" || true
 
       - name: Install NDK if missing
         run: |
@@ -40,7 +49,6 @@ jobs:
               "platforms;android-34" "build-tools;34.0.0" || true
           fi
           echo "NDK dirs:"; ls "$SDK/ndk" 2>/dev/null || echo "(none)"
-          exit 0
 
       - name: Set up Node 22 (Vite 8 requires >= 22.12)
         uses: actions/setup-node@v4
@@ -56,7 +64,6 @@ jobs:
       # annotations so the error is readable without signing in.
       - name: Validate Android sources
         run: |
-          export CARGO_TERM_COLOR=never
           set +e
           gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           rc=$?
@@ -77,17 +84,16 @@ jobs:
         run: |
           cargo install cargo-ndk --locked
           rustup target add aarch64-linux-android
-          npm install -g brotli
+          npm install -g pnpm brotli
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-        with:
-          cosign-release: v2.6.5
-
-      - name: Install verification tools
+      # 8 GB of swap keeps a memory spike from SIGTERM-ing the build step.
+      - name: Add swap
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq b3sum zstd libzstd-dev
+          sudo fallocate -l 8G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile || echo "swapon refused; continuing without swap"
+          free -h
 
       - name: Cache cargo registry and target dir
         uses: actions/cache@v4
@@ -96,18 +102,28 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             scryer-src/target
-          key: cargo-android-${{ hashFiles('build_scryer_android.sh') }}
-          restore-keys: cargo-android-
+          key: cargo-android-v2-${{ hashFiles('build_scryer_android.sh') }}
+          restore-keys: cargo-android-v2-
 
       # The native build is the long pole. On failure every rustc `error` block
       # plus the log tail is emitted as annotations, and the full log is
       # uploaded as an artifact.
       - name: Build native scryer binary (arm64-v8a)
+        env:
+          # The workspace's release profile is fat LTO + 1 CGU, which needs more
+          # memory than a hosted runner has (the step was SIGTERM'd at the link).
+          # A thin build with 16 codegen units crosses the same code with a
+          # fraction of the peak RSS.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_BUILD_JOBS: "2"
+          CARGO_TERM_COLOR: never
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           NDK="$(ls -d "$SDK"/ndk/* 2>/dev/null | head -1)"
           export ANDROID_NDK_HOME="${NDK:-$SDK/ndk/27.0.12077973}"
-          export CARGO_TERM_COLOR=never
           echo "Using NDK: $ANDROID_NDK_HOME"
           test -d "$ANDROID_NDK_HOME" || { echo "No NDK available"; exit 1; }
           chmod +x build_scryer_android.sh
@@ -117,10 +133,12 @@ jobs:
           echo "exit code: $rc"
           if [ $rc -ne 0 ]; then
             echo "::error::native build failed with exit code $rc"
+            grep -n -B2 -A10 -E "^error(\[E[0-9]+\])?:" /tmp/native.log | head -60 | cut -c1-300 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+            done
             tail -8 /tmp/native.log | cut -c1-320 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
             done
-            cp /tmp/native.log "$RUNNER_TEMP/native.log" 2>/dev/null || true
             exit $rc
           fi
 
