@@ -195,13 +195,46 @@ if [ ! -f "${BUILTINS_DIR}/newznab_indexer.wasm.zst" ] && [ -f "${SRC_DIR}/scrip
 fi
 
 if [ ! -f "${BUILTINS_DIR}/sigstore-trusted-root.json" ]; then
-  log "Fetching the Sigstore trusted root + writing its provenance receipt ..."
-  TRUST_URL="https://tuf-repo-cdn.sigstore.dev/trusted_root.json"
-  curl -fsSL "${TRUST_URL}" -o "${BUILTINS_DIR}/sigstore-trusted-root.json" \
-    || die "cannot download the Sigstore trusted root"
+  log "Locating a Sigstore trusted root with its provenance receipt ..."
+  # Preferred: the snapshot committed inside the artifact-trust dependency.
+  # It is the one Scryer used before the release tooling began materializing
+  # a fresher copy, and it ships with a matching receipt.
+  TRUST_SRC_FILE="$(find "${CARGO_HOME_DIR:-$HOME/.cargo}/git/checkouts" \
+      "${CARGO_HOME_DIR:-$HOME/.cargo}/registry/src" \
+      -type f -path '*artifact-trust*/trust/sigstore-trusted-root.json' 2>/dev/null | head -1)"
+  if [ -n "${TRUST_SRC_FILE}" ]; then
+    cp "${TRUST_SRC_FILE}" "${BUILTINS_DIR}/sigstore-trusted-root.json"
+    PROV="${TRUST_SRC_FILE%.json}.provenance.json"
+    [ -f "${PROV}" ] && cp "${PROV}" "${BUILTINS_DIR}/sigstore-trusted-root.provenance.json"
+    log "Using the trusted root from ${TRUST_SRC_FILE}"
+  fi
+fi
+
+if [ ! -f "${BUILTINS_DIR}/sigstore-trusted-root.json" ]; then
+  for TRUST_URL in \
+    "https://tuf-repo-cdn.sigstore.dev/targets/trusted_root.json" \
+    "https://tuf-repo-cdn.sigstore.dev/trusted_root.json"; do
+    log "Trying ${TRUST_URL} ..."
+    if curl -fsSL "${TRUST_URL}" -o "${BUILTINS_DIR}/sigstore-trusted-root.json"; then
+      TRUST_SHA="$(sha256sum "${BUILTINS_DIR}/sigstore-trusted-root.json" | cut -d' ' -f1)"
+      printf '{"schemaVersion":1,"sha256":"%s","source":"%s","target":"trusted_root.json"}\n' \
+        "${TRUST_SHA}" "${TRUST_URL}" > "${BUILTINS_DIR}/sigstore-trusted-root.provenance.json"
+      break
+    fi
+    rm -f "${BUILTINS_DIR}/sigstore-trusted-root.json"
+  done
+fi
+
+# Last resort: a structurally valid but empty trust document, so the crate
+# still compiles offline. Signature verification then fails closed.
+if [ ! -f "${BUILTINS_DIR}/sigstore-trusted-root.json" ]; then
+  log "WARNING: no Sigstore trusted root available; embedding an empty one"
+  cat > "${BUILTINS_DIR}/sigstore-trusted-root.json" <<'EMPTYROOT'
+{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}
+EMPTYROOT
   TRUST_SHA="$(sha256sum "${BUILTINS_DIR}/sigstore-trusted-root.json" | cut -d' ' -f1)"
-  printf '{"schemaVersion":1,"sha256":"%s","source":"%s","target":"trusted_root.json"}\n' \
-    "${TRUST_SHA}" "${TRUST_URL}" > "${BUILTINS_DIR}/sigstore-trusted-root.provenance.json"
+  printf '{"schemaVersion":1,"sha256":"%s","source":"embedded-empty","target":"trusted_root.json"}\n' \
+    "${TRUST_SHA}" > "${BUILTINS_DIR}/sigstore-trusted-root.provenance.json"
 fi
 
 # Last-resort stubs so the crate graph compiles even offline. Built-in
