@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -104,16 +107,22 @@ jobs:
           echo "exit code: $rc"
           if [ $rc -ne 0 ]; then
             echo "::error::native build failed with exit code $rc"
-            grep -n -A6 -- "error\[E" /tmp/native.log | head -30 | cut -c1-320 | while IFS= read -r line; do
-              echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
-            done
-            echo "--- tail ---"
-            tail -40 /tmp/native.log | cut -c1-320 | while IFS= read -r line; do
+            tail -8 /tmp/native.log | cut -c1-320 | while IFS= read -r line; do
               echo "::error::$(printf '%s' "$line" | tr '\n\r' '  ' | sed 's/%/%25/g')"
             done
             cp /tmp/native.log "$RUNNER_TEMP/native.log" 2>/dev/null || true
             exit $rc
           fi
+
+      - name: Publish failure log as issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          { echo '```'; tail -120 /tmp/native.log 2>/dev/null || echo 'no native log'; echo '```'; } > /tmp/body.md
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "CI failure log $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body-file /tmp/body.md || echo "issue creation failed"
 
       - name: Upload native build log
         if: always()
